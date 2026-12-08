@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/api/photos", "destination": "/api/photos" },
+    { "source": "/(.*)", "destination": "/$1" }
+  ]
+}

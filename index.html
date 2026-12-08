@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Lan Vi's Special Gift</title>
+
+    <link rel="stylesheet" href="style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@700&display=swap" rel="stylesheet">
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
+    <script>
+        if (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+            window.location.replace('mobile.html');
+        }
+    </script>
+</head>
+
+<body>
+    <!-- ====== SECTION 1: INTRO ====== -->
+    <section class="intro" id="intro">
+        <div class="sky" id="sky" aria-hidden="true"></div>
+
+        <div class="hero">
+            <div class="left">
+                <div class="top-copy">
+                    <h1 class="title">Welcome Lan Vi</h1>
+                </div>
+
+                <div class="bottom-copy">
+                    <div class="reveal-text" id="revealText" aria-live="polite"></div>
+                </div>
+            </div>
+
+            <div class="right" id="rightMedia">
+                <img src="photos/2.jpg" alt="Lan Vi" id="heroImage">
+            </div>
+        </div>
+    </section>
+
+    <!-- ====== SECTION 2: Holographic Sphere ====== -->
+    <section class="magic" id="magicSection">
+        <div id="magic-intro">
+            <p class="intro-q" id="introQ1">Okay đừng shock.</p>
+            <p class="intro-q" id="introQ2">video này dành tặng cho bạn</p>
+            <p class="intro-q" id="introQ3">Bạn welcome nhé.</p>
+        </div>
+        <div id="canvas-container"></div>
+        <div id="cloud-caption">
+            <p>3,000 chấm sáng.</p>
+            <p>Mỗi chấm là một nét đẹp đến từ bạn. Mình ấn tượng — và rất vui vì đã gặp.</p>
+        </div>
+    </section>
+
+    <!-- JS -->
+    <script src="main.js" defer></script>
+    <script src="magic.js" defer></script>
+</body>
+
+</html>
