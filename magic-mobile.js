@@ -1,6 +1,7 @@
 // magic-mobile.js — Mobile version (portrait). Ảnh lấy từ photos.json, màn kết là collage ảnh
 (() => {
     const MUSIC_URL = "./In Love.mp3";
+    const MUSIC_START = 20; // seconds: song starts (and loops back) at 0:20
     let bgMusic = null;
 
     let photoFiles     = [];
@@ -965,8 +966,16 @@
     // ── Music (can start early, guarded against double-init) ──────
     function startMusic() {
         if (bgMusic) return;
-        bgMusic = new Audio(MUSIC_URL); bgMusic.loop = true; bgMusic.volume = 1.0;
-        bgMusic.muted = true; bgMusic.currentTime = 59;
+        bgMusic = new Audio(MUSIC_URL); bgMusic.preload = 'auto'; bgMusic.volume = 1.0;
+        bgMusic.muted = true; bgMusic.currentTime = MUSIC_START;
+        // Some browsers ignore currentTime before metadata loads: seek again once it has.
+        bgMusic.addEventListener('loadedmetadata', () => {
+            if (bgMusic.currentTime < MUSIC_START) bgMusic.currentTime = MUSIC_START;
+        }, { once: true });
+        // Loop back to 0:20 instead of 0:00.
+        bgMusic.addEventListener('ended', () => {
+            bgMusic.currentTime = MUSIC_START; bgMusic.play().catch(() => {});
+        });
         bgMusic.play().then(() => { bgMusic.muted = false; bgMusic.volume = 1.0; }).catch(() => {
             document.addEventListener('click', () => { bgMusic.muted = false; bgMusic.play().catch(() => {}); }, { once: true });
         });
