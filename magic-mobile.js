@@ -172,7 +172,7 @@
     let photoMeshes  = [];
     let msgMesh, mc, mCtx, mTex;
     let msgWriteStart = -1, msgTextX = 0, msgTextW = 0;
-    let subMsgMesh = null;
+    let subMsgMesh = null, subMsgW = 80;
 
     let state     = "SPHERE";
     let started   = false;
@@ -452,17 +452,32 @@
         msgMesh.position.set(0, -48, 0); msgMesh.visible = false;
         scene.add(msgMesh);
 
-        // Subtitle: "đã là một ngoại lệ thật đặc biệt ♡"
-        const subMc = document.createElement("canvas"); subMc.width = 1024; subMc.height = 160;
+        // Subtitle nhiều dòng dưới "Cảm ơn Lan Vi" — canvas co theo dòng dài nhất
+        await document.fonts.load('700 50px "Dancing Script"');
+        const SUB_LINES = [
+            "vì đã xuất hiện.",
+            "Mong rằng những chấm sáng phía trước",
+            "sẽ là những điều chúng ta cùng nhau tạo nên. ♡",
+        ];
+        const SUB_FONT = '700 50px "Dancing Script", cursive';
+        const SUB_LH = 72, SUB_PAD = 30, SUB_U = 78 / 1024;   // px/dòng, lề, world-unit/px
+        const subMc = document.createElement("canvas");
         const subCtx = subMc.getContext("2d");
-        subCtx.font = '700 52px "Dancing Script", cursive';
-        subCtx.textAlign = "center"; subCtx.fillStyle = "#88CCFF";
-        subCtx.shadowColor = "#00AAFF"; subCtx.shadowBlur = 20;
-        subCtx.fillText("đã là một ngoại lệ thật đặc biệt ♡", 512, 80);
+        subCtx.font = SUB_FONT;
+        const subMaxW = Math.max(...SUB_LINES.map(l => subCtx.measureText(l).width));
+        subMc.width  = Math.ceil(subMaxW + SUB_PAD * 2);
+        subMc.height = SUB_LH * SUB_LINES.length + SUB_PAD * 2;
+        subCtx.font = SUB_FONT;   // đổi kích thước canvas sẽ reset context
+        subCtx.textAlign = "center"; subCtx.textBaseline = "middle";
+        subCtx.fillStyle = "#88CCFF"; subCtx.shadowColor = "#00AAFF"; subCtx.shadowBlur = 20;
+        SUB_LINES.forEach((l, k) => subCtx.fillText(l, subMc.width / 2, SUB_PAD + SUB_LH * (k + 0.5)));
         const subTex = new THREE.CanvasTexture(subMc);
-        const subMat = new THREE.MeshBasicMaterial({ map: subTex, transparent: true, blending: THREE.AdditiveBlending });
-        subMsgMesh = new THREE.Mesh(new THREE.PlaneGeometry(78, 78 * 0.11), subMat);
-        subMsgMesh.position.set(0, -52, 0); subMsgMesh.visible = false;
+        const subMat = new THREE.MeshBasicMaterial({ map: subTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending });
+        subMsgW = subMc.width * SUB_U;
+        subMsgMesh = new THREE.Mesh(new THREE.PlaneGeometry(subMsgW, subMc.height * SUB_U), subMat);
+        // dòng đầu nằm ngay dưới "Cảm ơn Lan Vi"; các dòng sau xuống dần
+        const firstLineOffset = (subMc.height / 2 - (SUB_PAD + SUB_LH / 2)) * SUB_U;
+        subMsgMesh.position.set(0, -54 - firstLineOffset, 0); subMsgMesh.visible = false;
         scene.add(subMsgMesh);
 
         createGalleryPoints();
@@ -543,7 +558,7 @@
                 gallerySequenceDone = true;
                 clearInterval(galleryTimer); galleryTimer = null;
                 setTimeout(() => { if (state === "GALLERY") { msgMesh.visible = true; msgShown = true; msgWriteStart = Date.now(); } }, 350);
-                setTimeout(() => { if (state === "GALLERY" && subMsgMesh) subMsgMesh.visible = true; }, 3200);
+                setTimeout(() => { if (state === "GALLERY" && subMsgMesh) { subMsgMesh.userData.shownAt = Date.now(); subMsgMesh.visible = true; } }, 3200);
             }
         }, CFG.revealStepMs);
     }
@@ -589,6 +604,8 @@
             photoMeshes.forEach(m => { m.visible = false; m.scale.set(0, 0, 0); });
             if (!galleryReady && !galleryBuilding) buildGalleryTargets();
             if (galleryReady) { startGallerySequence(); updateGalleryPoints(time); }
+            if (subMsgMesh?.visible)   // hiện dần trong 1.8s
+                subMsgMesh.material.opacity = Math.min(1, (Date.now() - (subMsgMesh.userData.shownAt || 0)) / 1800);
 
             // Camera tiếp tục lùi êm về vị trí xem (máy chậm có thể chưa kịp về trong 3.5s finale)
             camera.position.x += (0   - camera.position.x) * 0.06;
@@ -599,9 +616,9 @@
             camera.updateProjectionMatrix();
 
             // Màn dọc: thu nhỏ chữ cho vừa bề ngang màn hình
-            const fitS = Math.min(1, (2 * Math.tan(Math.PI / 6) * 130 * camera.aspect * 0.92) / 80);
-            if (msgMesh)    msgMesh.scale.setScalar(fitS);
-            if (subMsgMesh) subMsgMesh.scale.setScalar(fitS);
+            const visW = 2 * Math.tan(Math.PI / 6) * 130 * camera.aspect * 0.92;
+            if (msgMesh)    msgMesh.scale.setScalar(Math.min(1, visW / 72));
+            if (subMsgMesh) subMsgMesh.scale.setScalar(Math.min(1, visW / subMsgW));
 
             // Reveal chữ trái→phải như viết tay
             if (msgShown && msgWriteStart > 0 && mCtx && mTex) {
