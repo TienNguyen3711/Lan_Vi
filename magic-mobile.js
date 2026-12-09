@@ -493,6 +493,9 @@
     const FINALE_MS   = 4500;                                    // ảnh bị hút vào + quả cầu co lại
     const ASSEMBLY    = { burst: 0.2, spread: 1.3, travel: 1.9 }; // giây
     const ASSEMBLY_MS = (ASSEMBLY.burst + ASSEMBLY.spread + ASSEMBLY.travel) * 1000;
+    // Hạt giữ màu xanh khi bay + khi đã ghép thành khung; sau đó màu ảnh mới loang dần từ giữa ra
+    const COLORING    = { hold: 0.5, spread: 1.0, fade: 1.6 };   // giây, tính từ lúc ghép xong
+    const REVEAL_MS   = ASSEMBLY_MS + (COLORING.hold + COLORING.spread + COLORING.fade) * 1000;
     const SPHERE_FADE_MS = 1100;
     let galleryTriggerTime = 0, assemblyStart = -1, assemblyDone = false, lastFrameMs = 0;
 
@@ -635,8 +638,8 @@
                 galleryRevealCount = total;
                 gallerySequenceDone = true;
                 clearInterval(galleryTimer); galleryTimer = null;
-                setTimeout(() => { if (state === "GALLERY") { msgMesh.visible = true; msgShown = true; msgWriteStart = Date.now(); } }, ASSEMBLY_MS - 400);
-                setTimeout(() => { if (state === "GALLERY" && subMsgMesh) { subMsgMesh.userData.shownAt = Date.now(); subMsgMesh.visible = true; } }, ASSEMBLY_MS + 2400);
+                setTimeout(() => { if (state === "GALLERY") { msgMesh.visible = true; msgShown = true; msgWriteStart = Date.now(); } }, REVEAL_MS - 900);
+                setTimeout(() => { if (state === "GALLERY" && subMsgMesh) { subMsgMesh.userData.shownAt = Date.now(); subMsgMesh.visible = true; } }, REVEAL_MS + 2100);
             }
         }, CFG.revealStepMs);
     }
@@ -656,6 +659,7 @@
         const S = u.startPos, F = u.finalTargets, SC = u.startCol, FC = u.finalCol, D = u.delay;
         const t = (Date.now() - assemblyStart) / 1000;
         const { burst, spread, travel } = ASSEMBLY;
+        const tColor = t - (burst + spread + travel) - COLORING.hold;   // < 0: vẫn còn xanh
         // Vỏ hạt tiếp tục xoay theo đà của quả cầu rồi chậm dần
         const ang = 3.0 * (1 - Math.exp(-t * 1.4)) / 1.4;
         const ca = Math.cos(ang), sa = Math.sin(ang);
@@ -670,12 +674,13 @@
             pos[i3]   = rx + (F[i3]   - rx) * e;
             pos[i3+1] = sy + (F[i3+1] - sy) * e;
             pos[i3+2] = rz + (F[i3+2] - rz) * e;
-            const cm = e < 0.3 ? 0 : (e - 0.3) / 0.7;               // đổi màu sau khi đã bay một đoạn
+            let cm = (tColor - D[i] * COLORING.spread) / COLORING.fade;   // gần tâm đổi màu trước
+            cm = cm <= 0 ? 0 : cm >= 1 ? 1 : cm * cm * (3 - 2 * cm);
             col[i3]   = SC[i3]   + (FC[i3]   - SC[i3])   * cm;
             col[i3+1] = SC[i3+1] + (FC[i3+1] - SC[i3+1]) * cm;
             col[i3+2] = SC[i3+2] + (FC[i3+2] - SC[i3+2]) * cm;
         }
-        if (t > burst + spread + travel) assemblyDone = true;      // xong → ngừng cập nhật (nhẹ máy)
+        if (tColor > COLORING.spread + COLORING.fade) assemblyDone = true;      // xong → ngừng cập nhật (nhẹ máy)
         g.attributes.position.needsUpdate = true;
         g.attributes.color.needsUpdate    = true;
     }
