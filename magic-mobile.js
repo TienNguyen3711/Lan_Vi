@@ -487,6 +487,76 @@
         animate();
     }
 
+    // ── Chuyển cảnh: quả cầu → collage ─────────────────────────────
+    // Hạt của collage xuất phát đúng tại các chấm sáng của quả cầu, bung ra (vẫn xoay theo đà),
+    // rồi bay về ảnh từ giữa ra ngoài, màu chuyển dần từ xanh sang màu ảnh.
+    const FINALE_MS   = 4500;                                    // ảnh bị hút vào + quả cầu co lại
+    const ASSEMBLY    = { burst: 0.2, spread: 1.3, travel: 1.9 }; // giây
+    const ASSEMBLY_MS = (ASSEMBLY.burst + ASSEMBLY.spread + ASSEMBLY.travel) * 1000;
+    const SPHERE_FADE_MS = 1100;
+    let galleryTriggerTime = 0, assemblyStart = -1, assemblyDone = false, lastFrameMs = 0;
+
+    const easeInOutCubic = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+    const easeOutCubic   = x => 1 - Math.pow(1 - x, 3);
+
+    // Vị trí (toạ độ thế giới) + màu hiện tại của mọi chấm sáng trên quả cầu và các vòng
+    function sampleSpherePoints() {
+        const groups = [groupSphere, groupInner, ...groupRings];
+        scene.updateMatrixWorld(true);
+        let total = 0; groups.forEach(g => total += g.geometry.attributes.position.count);
+        const P = new Float32Array(total * 3), C = new Float32Array(total * 3), v = new THREE.Vector3();
+        let o = 0;
+        groups.forEach(g => {
+            const pa = g.geometry.attributes.position.array, ca = g.geometry.attributes.color.array;
+            for (let k = 0; k < pa.length; k += 3, o += 3) {
+                v.set(pa[k], pa[k+1], pa[k+2]).applyMatrix4(g.matrixWorld);
+                P[o] = v.x; P[o+1] = v.y; P[o+2] = v.z;
+                C[o] = ca[k]; C[o+1] = ca[k+1]; C[o+2] = ca[k+2];
+            }
+        });
+        return { P, C, total };
+    }
+
+    function seedGalleryFromSphere() {
+        const g = groupGallery.geometry, u = g.userData;
+        const pos = g.attributes.position.array, col = g.attributes.color.array;
+        const { P, C, total } = sampleSpherePoints();
+        for (let i = 0, i3 = 0; i < CFG.galleryCount; i++, i3 += 3) {
+            const j = ((Math.random() * total) | 0) * 3;
+            pos[i3]   = P[j]   + (Math.random() - 0.5) * 1.6;
+            pos[i3+1] = P[j+1] + (Math.random() - 0.5) * 1.6;
+            pos[i3+2] = P[j+2] + (Math.random() - 0.5) * 1.6;
+            col[i3]   = Math.min(1, C[j]   * 1.3 + 0.08);
+            col[i3+1] = Math.min(1, C[j+1] * 1.3 + 0.08);
+            col[i3+2] = Math.min(1, C[j+2] * 1.3 + 0.08);
+        }
+        u.startPos.set(pos); u.startCol.set(col);
+        g.attributes.position.needsUpdate = true; g.attributes.color.needsUpdate = true;
+        assemblyStart = -1; assemblyDone = false;
+    }
+
+    // Bắt đầu ghép ảnh (khi collage đã sẵn sàng): hạt gần tâm ảnh bay trước
+    function beginAssembly() {
+        const u = groupGallery.geometry.userData, F = u.finalTargets, D = u.delay;
+        let maxR = 1e-6;
+        for (let i = 0, i3 = 0; i < CFG.galleryCount; i++, i3 += 3) maxR = Math.max(maxR, F[i3] * F[i3] + F[i3+1] * F[i3+1]);
+        maxR = Math.sqrt(maxR);
+        for (let i = 0, i3 = 0; i < CFG.galleryCount; i++, i3 += 3)
+            D[i] = 0.6 * Math.sqrt(F[i3] * F[i3] + F[i3+1] * F[i3+1]) / maxR + 0.4 * Math.random();
+        assemblyStart = Date.now(); assemblyDone = false;
+    }
+
+    function triggerGallery() {
+        if (galleryTriggered) return;
+        galleryTriggered = true;
+        state = "GALLERY";
+        galleryTriggerTime = Date.now();
+        msgMesh.visible = false; msgShown = false; msgWriteStart = -1;
+        stopGallerySequence(); galleryRevealCount = 0;
+        [groupSphere, groupInner, ...groupRings].forEach(g => g.userData.trigScale = g.scale.x);
+        if (groupGallery?.geometry) seedGalleryFromSphere();
+    }
+
     // ── Gallery ────────────────────────────────────────────────────
     function createGalleryPoints() {
         const count   = CFG.galleryCount;
@@ -501,8 +571,11 @@
         geo.setAttribute("size",     new THREE.BufferAttribute(sz,  1));
         geo.setAttribute("color",    new THREE.BufferAttribute(col, 3));
         geo.userData = {
-            scatterTargets: scatter,
+            startPos:       scatter,                       // vị trí xuất phát (gán lại lúc nổ)
+            startCol:       new Float32Array(count * 3),
             finalTargets:   new Float32Array(count * 3),
+            finalCol:       new Float32Array(count * 3),   // màu ảnh — chuyển dần sang khi ghép
+            delay:          new Float32Array(count),
             imageIndex:     new Uint8Array(count),
             ready: false,
         };
@@ -533,14 +606,19 @@
                     const p = b + j;
                     ft[p*3] = t[j*3]; ft[p*3+1] = t[j*3+1]; ft[p*3+2] = t[j*3+2];
                 }
-                const ca = geo.attributes.color.array;
+                const ca = geo.userData.finalCol;
                 for (let j = 0; j < pc; j++) {
                     const p = b + j;
                     ca[p*3] = c[j*3]; ca[p*3+1] = c[j*3+1]; ca[p*3+2] = c[j*3+2];
                 }
             }
             geo.userData.ready = galleryReady = true;
-            geo.attributes.color.needsUpdate = true;
+            // Dựng lại khi đang ở màn kết (vd xoay điện thoại) → ghép lại từ vị trí hiện tại
+            if (state === "GALLERY" && assemblyStart >= 0) {
+                geo.userData.startPos.set(geo.attributes.position.array);
+                geo.userData.startCol.set(geo.attributes.color.array);
+                assemblyStart = -1; assemblyDone = false;
+            }
             console.log(`[Gallery Mobile] Build OK — ${count} particles, collage: ${finalePhotos.join(", ")}`);
         } catch (e) {
             console.error("[Gallery Mobile] Build FAILED:", e); galleryReady = false;
@@ -557,8 +635,8 @@
                 galleryRevealCount = total;
                 gallerySequenceDone = true;
                 clearInterval(galleryTimer); galleryTimer = null;
-                setTimeout(() => { if (state === "GALLERY") { msgMesh.visible = true; msgShown = true; msgWriteStart = Date.now(); } }, 350);
-                setTimeout(() => { if (state === "GALLERY" && subMsgMesh) { subMsgMesh.userData.shownAt = Date.now(); subMsgMesh.visible = true; } }, 3200);
+                setTimeout(() => { if (state === "GALLERY") { msgMesh.visible = true; msgShown = true; msgWriteStart = Date.now(); } }, ASSEMBLY_MS - 400);
+                setTimeout(() => { if (state === "GALLERY" && subMsgMesh) { subMsgMesh.userData.shownAt = Date.now(); subMsgMesh.visible = true; } }, ASSEMBLY_MS + 2400);
             }
         }, CFG.revealStepMs);
     }
@@ -570,22 +648,36 @@
         if (subMsgMesh) subMsgMesh.visible = false;
     }
 
-    function updateGalleryPoints(time) {
-        if (!groupGallery || !galleryReady) return;
-        const geo = groupGallery.geometry;
-        const pos = geo.attributes.position.array, sz = geo.attributes.size.array;
-        const sc  = geo.userData.scatterTargets, ft = geo.userData.finalTargets;
-        const idxArr = geo.userData.imageIndex;
-        for (let i = 0; i < CFG.galleryCount; i++) {
-            const rev = idxArr[i] < galleryRevealCount;
-            pos[i*3]   += ((rev ? ft[i*3]   : sc[i*3])   - pos[i*3])   * 0.09;
-            pos[i*3+1] += ((rev ? ft[i*3+1] : sc[i*3+1]) - pos[i*3+1]) * 0.09;
-            pos[i*3+2] += ((rev ? ft[i*3+2] : sc[i*3+2]) - pos[i*3+2]) * 0.09;
-            sz[i] = rev ? CFG.gallerySize : 0;
+    function updateGalleryPoints() {
+        if (!groupGallery || !galleryReady || assemblyDone) return;
+        if (assemblyStart < 0) beginAssembly();
+        const g = groupGallery.geometry, u = g.userData;
+        const pos = g.attributes.position.array, col = g.attributes.color.array;
+        const S = u.startPos, F = u.finalTargets, SC = u.startCol, FC = u.finalCol, D = u.delay;
+        const t = (Date.now() - assemblyStart) / 1000;
+        const { burst, spread, travel } = ASSEMBLY;
+        // Vỏ hạt tiếp tục xoay theo đà của quả cầu rồi chậm dần
+        const ang = 3.0 * (1 - Math.exp(-t * 1.4)) / 1.4;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        for (let i = 0, i3 = 0; i < CFG.galleryCount; i++, i3 += 3) {
+            const tA = burst + D[i] * spread;                       // thời điểm hạt bắt đầu bay về ảnh
+            const a  = t >= tA ? 1 : easeOutCubic(t / tA);          // bung ra trong lúc chờ
+            const s  = 1 + (0.35 + 0.45 * D[i]) * a;
+            const sx = S[i3] * s, sy = S[i3+1] * s, sz = S[i3+2] * s;
+            const rx = sx * ca + sz * sa, rz = -sx * sa + sz * ca;
+            let x = (t - tA) / travel; x = x < 0 ? 0 : x > 1 ? 1 : x;
+            const e = easeInOutCubic(x);
+            pos[i3]   = rx + (F[i3]   - rx) * e;
+            pos[i3+1] = sy + (F[i3+1] - sy) * e;
+            pos[i3+2] = rz + (F[i3+2] - rz) * e;
+            const cm = e < 0.3 ? 0 : (e - 0.3) / 0.7;               // đổi màu sau khi đã bay một đoạn
+            col[i3]   = SC[i3]   + (FC[i3]   - SC[i3])   * cm;
+            col[i3+1] = SC[i3+1] + (FC[i3+1] - SC[i3+1]) * cm;
+            col[i3+2] = SC[i3+2] + (FC[i3+2] - SC[i3+2]) * cm;
         }
-        geo.attributes.position.needsUpdate = true;
-        geo.attributes.size.needsUpdate     = true;
-        if (geo.attributes.color) geo.attributes.color.needsUpdate = true;
+        if (t > burst + spread + travel) assemblyDone = true;      // xong → ngừng cập nhật (nhẹ máy)
+        g.attributes.position.needsUpdate = true;
+        g.attributes.color.needsUpdate    = true;
     }
 
     // ── Animate ────────────────────────────────────────────────────
@@ -595,15 +687,31 @@
         const time    = Date.now() * 0.001;
         const elapsed = started ? (Date.now() - startTime) : 0;
         const isGallery = state === "GALLERY";
+        const nowMs = Date.now();
+        const dt = Math.min(0.05, (nowMs - (lastFrameMs || nowMs)) / 1000); lastFrameMs = nowMs;
 
-        [groupSphere, groupInner, ...groupRings].forEach(g => g.visible = !isGallery);
+        if (!isGallery) [groupSphere, groupInner, ...groupRings].forEach(g => g.visible = true);
         if (groupGallery) groupGallery.visible = isGallery;
 
         // ── GALLERY ──
         if (isGallery) {
             photoMeshes.forEach(m => { m.visible = false; m.scale.set(0, 0, 0); });
             if (!galleryReady && !galleryBuilding) buildGalleryTargets();
-            if (galleryReady) { startGallerySequence(); updateGalleryPoints(time); }
+            if (galleryReady) { startGallerySequence(); updateGalleryPoints(); }
+
+            // Quả cầu cũ mờ dần + nở ra trong lúc các hạt bung khỏi nó
+            const fk = Math.max(0, 1 - (Date.now() - galleryTriggerTime) / SPHERE_FADE_MS);
+            [groupSphere, groupInner, ...groupRings].forEach(g => {
+                g.visible = fk > 0;
+                if (fk <= 0) return;
+                g.material.opacity = fk * fk;
+                g.scale.setScalar((g.userData.trigScale || 1) * (1 + (1 - fk) * 0.7));
+            });
+            if (fk > 0) {
+                groupSphere.rotation.y += 0.0030 * rotMult;
+                groupInner.rotation.y  += 0.0055 * rotMult;
+                groupRings.forEach(r => r.rotation.y += r.geometry.userData.speed * rotMult);
+            }
             if (subMsgMesh?.visible)   // hiện dần trong 1.8s
                 subMsgMesh.material.opacity = Math.min(1, (Date.now() - (subMsgMesh.userData.shownAt || 0)) / 1800);
 
@@ -659,15 +767,20 @@
         groupRings.forEach(r => r.rotation.y += r.geometry.userData.speed * rotMult);
 
         const beat = 1 + Math.sin(time * 1.6) * 0.025;
-        groupSphere.scale.setScalar(beat);
-        groupInner.scale.setScalar(beat * 1.03);
+        // Finale: quả cầu co lại và sáng dần trước khi bung ra
+        const fp      = finaleStarted ? Math.min((Date.now() - finalePhaseStart) / FINALE_MS, 1) : 0;
+        const implode = 1 - 0.22 * fp * fp * fp;
+        const glow    = 1 + 1.3 * fp * fp;
+        groupSphere.scale.setScalar(beat * implode);
+        groupInner.scale.setScalar(beat * 1.03 * implode);
+        groupRings.forEach(r => r.scale.setScalar(implode));
 
         // Shimmer sphere
         const scol  = groupSphere.geometry.attributes.color.array;
         const sbase = groupSphere.geometry.userData.base;
         const sph   = groupSphere.geometry.userData.phase;
         for (let i = 0; i < CFG.sphereCount; i++) {
-            const b = 0.55 + 0.45 * Math.sin(time * 5 + sph[i]);
+            const b = (0.55 + 0.45 * Math.sin(time * 5 + sph[i])) * glow;
             scol[i*3] = sbase[i*3]*b; scol[i*3+1] = sbase[i*3+1]*b; scol[i*3+2] = sbase[i*3+2]*b;
         }
         groupSphere.geometry.attributes.color.needsUpdate = true;
@@ -679,7 +792,7 @@
             const br = r.geometry.userData.baseR, bg = r.geometry.userData.baseG, bb = r.geometry.userData.baseB;
             const n = r.geometry.userData.sphere.length / 3;
             for (let i = 0; i < n; i++) {
-                const bv = 0.5 + 0.5 * Math.sin(time * 8 + p[i]);
+                const bv = (0.5 + 0.5 * Math.sin(time * 8 + p[i])) * glow;
                 c[i*3] = br*bv; c[i*3+1] = bg*bv; c[i*3+2] = bb*bv;
             }
             r.geometry.attributes.color.needsUpdate = true;
@@ -716,45 +829,37 @@
 
         // ── Animate ảnh / Finale ──
         if (finaleStarted) {
-            const ft       = Date.now() - finalePhaseStart;
-            const progress = Math.min(ft / 3500, 1.0);
+            const progress = Math.min((Date.now() - finalePhaseStart) / FINALE_MS, 1.0);
 
+            // Ảnh bị hút xoáy vào lõi quả cầu, nhỏ dần
             const origin = new THREE.Vector3(0, 0, 0);
             const tiny   = new THREE.Vector3(0.01, 0.01, 0.01);
-            photoMeshes.forEach(m => { m.position.lerp(origin, 0.07); m.scale.lerp(tiny, 0.07); });
+            const kP = 1 - Math.exp(-dt * 1.5);
+            const sw = dt * (0.5 + 2.5 * progress), cw = Math.cos(sw), sn = Math.sin(sw);
+            photoMeshes.forEach(m => {
+                if (!m.visible) return;
+                const x = m.position.x, z = m.position.z;
+                m.position.x = x * cw + z * sn; m.position.z = -x * sn + z * cw;
+                m.position.lerp(origin, kP); m.scale.lerp(tiny, kP * 0.8);
+                m.lookAt(camera.position);
+            });
 
-            camera.position.x += (0   - camera.position.x) * 0.04;
-            camera.position.y += (0   - camera.position.y) * 0.04;
-            camera.position.z += (130 - camera.position.z) * 0.025;
+            // Camera trượt theo cung tròn quanh quả cầu về chính diện (không cắt xuyên qua các vòng sáng)
+            const kC = 1 - Math.exp(-dt * 1.3);
+            let az = Math.atan2(camera.position.x, camera.position.z);
+            let rr = Math.hypot(camera.position.x, camera.position.z);
+            az += (0 - az) * kC;
+            rr += (130 - rr) * (1 - Math.exp(-dt * 1.1));
+            camera.position.set(rr * Math.sin(az), camera.position.y + (0 - camera.position.y) * kC, rr * Math.cos(az));
             camera.lookAt(0, 0, 0);
-            camera.fov += (60 - camera.fov) * 0.02;
+            camera.fov += (60 - camera.fov) * (1 - Math.exp(-dt * 1.0));
             camera.updateProjectionMatrix();
 
+            // Quả cầu tăng tốc dần (co lại + sáng lên ở phần SPHERE phía trên), rồi bung thành ảnh
             const accelTarget = 1.0 + Math.pow(progress, 1.5) * 17.0;
-            rotMult = Math.min(rotMult + (accelTarget - rotMult) * 0.05, 18.0);
+            rotMult = Math.min(rotMult + (accelTarget - rotMult) * (1 - Math.exp(-dt * 3)), 18.0);
 
-            if (progress >= 1.0 && !galleryTriggered) {
-                galleryTriggered = true;
-                state = "GALLERY";
-                msgMesh.visible = false; msgShown = false; msgWriteStart = -1;
-                stopGallerySequence(); galleryRevealCount = 0;
-                if (groupGallery?.geometry) {
-                    const g = groupGallery.geometry;
-                    const p = g.attributes.position.array;
-                    const s = g.attributes.size.array;
-                    for (let i = 0; i < CFG.galleryCount; i++) {
-                        const phi   = Math.acos(2 * Math.random() - 1);
-                        const theta = Math.random() * Math.PI * 2;
-                        const R     = CFG.sphereRadius * (0.8 + Math.random() * 0.5);
-                        p[i*3]   = R * Math.sin(phi) * Math.cos(theta);
-                        p[i*3+1] = R * Math.cos(phi);
-                        p[i*3+2] = R * Math.sin(phi) * Math.sin(theta);
-                        s[i] = CFG.gallerySize;
-                    }
-                    g.attributes.position.needsUpdate = true;
-                    g.attributes.size.needsUpdate = true;
-                }
-            }
+            if (progress >= 1.0) triggerGallery();
         } else if (cloudStarted) {
             // ── CLOUD PHASE: ký ức nổi trôi ──
             const ct = Date.now() - cloudStartTime;
@@ -762,7 +867,7 @@
 
             const caption = document.getElementById('cloud-caption');
             if (caption) {
-                if (ct >= 3000 && ct < CLOUD_DURATION - 4000) caption.classList.add('show');
+                if (ct >= 3000 && ct < CLOUD_DURATION - 1500) caption.classList.add('show');
                 else caption.classList.remove('show');
             }
 
@@ -843,20 +948,7 @@
             }
         }
 
-        if (elapsed >= galleryDelay && !galleryTriggered) {
-            galleryTriggered = true;
-            state = "GALLERY";
-            msgMesh.visible = false; msgShown = false; msgWriteStart = -1;
-            stopGallerySequence(); galleryRevealCount = 0;
-            if (groupGallery?.geometry) {
-                const g  = groupGallery.geometry;
-                const sc = g.userData.scatterTargets;
-                const p  = g.attributes.position.array, s = g.attributes.size.array;
-                for (let k = 0; k < p.length; k++) p[k] = sc[k];
-                for (let k = 0; k < s.length; k++) s[k] = 0;
-                g.attributes.position.needsUpdate = true; g.attributes.size.needsUpdate = true;
-            }
-        }
+        if (elapsed >= galleryDelay) triggerGallery();
 
         renderer.render(scene, camera);
         renderer.autoClear = false;
