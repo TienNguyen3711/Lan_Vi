@@ -1,6 +1,6 @@
 // magic-mobile.js — Mobile version (portrait). Ảnh lấy từ photos.json, màn kết là collage ảnh
 (() => {
-    const MUSIC_URL = "./Em Không Lẻ Loi.mp3";
+    const MUSIC_URL = "./In Love.mp3";
     let bgMusic = null;
 
     let photoFiles     = [];
