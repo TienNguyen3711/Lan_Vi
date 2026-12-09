@@ -1,7 +1,7 @@
 // magic.js — Sphere → Auto Photo Reveal → Particle Gallery
 // Ảnh lấy từ photos.json (fallback /api/photos), thứ tự ngẫu nhiên mỗi lần; màn kết là collage ảnh
 (() => {
-    const MUSIC_URL = "./Em Không Lẻ Loi.mp3";
+    const MUSIC_URL = "./In Love.mp3";
     let bgMusic = null;
 
     // Filled dynamically in startSystem()
